@@ -1,0 +1,53 @@
+{
+  "id": "pf2e-exploration-helper",
+  "title": "PF2e Exploration Helper",
+  "version": "0.1.0",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14"
+  },
+  "authors": [
+    {
+      "name": "Damien Cash",
+      "flags": {}
+    }
+  ],
+  "flags": {
+    "canUpload": true
+  },
+  "packs": [
+    {
+      "name": "exploration-helper-action-macros",
+      "label": "Exploration Helper Action Macros",
+      "path": "packs/exploration-helper-action-macros",
+      "type": "Macro",
+      "ownership": {
+        "PLAYER": "OBSERVER",
+        "ASSISTANT": "OWNER"
+      },
+      "system": "pf2e",
+      "flags": {}
+    }
+  ],
+  "relationships": {
+    "systems": [
+      {
+        "id": "pf2e",
+        "type": "system",
+        "compatibility": {}
+      }
+    ],
+    "recommends": [
+      {
+        "id": "pf2e-hud",
+        "type": "module",
+        "compatibility": {},
+        "reason": "Used by the Search and Investigate macro for its Recall Knowledge roll."
+      }
+    ]
+  },
+  "description": "Token icons for active exploration activities, plus Stand and End Turn macros.",
+  "esmodules": [
+    "scripts/main.js"
+  ]
+}

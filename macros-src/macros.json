@@ -1,0 +1,20 @@
+[
+    {
+        "id": "l6fnS43bgFLcRayE",
+        "name": "Stand",
+        "file": "stand.js",
+        "img": "systems/pf2e/icons/conditions/prone.webp"
+    },
+    {
+        "id": "AoGzfLUPrkxAqvrL",
+        "name": "End Turn",
+        "file": "end-turn.js",
+        "img": "icons/logo-scifi-blank.png"
+    },
+    {
+        "id": "vttkYKbm4jwFeVg4",
+        "name": "Search and Investigate",
+        "file": "search-and-investigate.js",
+        "img": "icons/magic/perception/eye-ringed-green.webp"
+    }
+]

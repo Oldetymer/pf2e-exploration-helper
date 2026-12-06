@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: lts/*
+
+      - run: npm install
+
+      - run: npm run build
+
+      # The release tag (v1.2.3 or 1.2.3) is the source of truth for the version and links
+      - name: Stamp manifest
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          REPO_URL: https://github.com/${{ github.repository }}
+        run: |
+          jq --arg version "${TAG#v}" --arg tag "$TAG" --arg url "$REPO_URL" '
+            .version = $version
+            | .url = $url
+            | .manifest = $url + "/releases/latest/download/module.json"
+            | .download = $url + "/releases/download/" + $tag + "/module.zip"
+          ' module.json > module.stamped.json
+          mv module.stamped.json module.json
+
+      - run: zip -r module.zip module.json scripts packs -x 'packs/*/LOCK' 'packs/*/LOG*'
+
+      - name: Attach files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" module.json module.zip --clobber
