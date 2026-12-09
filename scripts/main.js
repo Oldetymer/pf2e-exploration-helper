@@ -2,6 +2,7 @@
  * Keeps a character in step with the exploration activities marked active on their sheet:
  * - one effect (token icon) per active activity
  * - initiative rolls Stealth while Avoiding Notice
+ * - a held shield is raised when an encounter begins while Defending
  */
 const MODULE_ID = "pf2e-exploration-helper";
 const DEFAULT_ICON = "icons/magic/symbols/question-stone-yellow.webp";
@@ -97,6 +98,66 @@ Hooks.on("updateActor", (actor, changes, _options, userId) => {
 // Removing an activity from the sheet leaves its id behind in the active list
 Hooks.on("deleteItem", (item, _options, userId) => {
     if (userId === game.user.id && item.type === "action") sync(item.actor);
+});
+
+/* Defend: characters Defending when an encounter begins have their shield raised until their first turn starts */
+
+const RAISE_A_SHIELD = "Compendium.pf2e.equipment-effects.Item.2YgXoHvJfrDHucMr";
+
+// The roll option is what the system itself checks (actor/character/helpers.ts)
+const isRaised = (actor) =>
+    !!actor.rollOptions.all["self:effect:raise-a-shield"] ||
+    actor.itemTypes.effect.some((e) => e.sourceId === RAISE_A_SHIELD);
+
+function whisperGM(content) {
+    return ChatMessage.create({ content, whisper: ChatMessage.getWhisperRecipients("GM").map((u) => u.id) });
+}
+
+async function defend(combat) {
+    const actors = new Set(combat.combatants.map((c) => c.actor).filter((a) => a?.type === "character"));
+    const defenders = [...actors].filter((a) => activeActivities(a).some((item) => slugOf(item) === "defend"));
+    if (!defenders.length) return;
+
+    const source = await fromUuid(RAISE_A_SHIELD);
+    if (!source) {
+        ui.notifications.error(`${MODULE_ID} | Effect: Raise a Shield not found; Defend not applied.`);
+        return;
+    }
+
+    for (const actor of defenders) {
+        const name = foundry.utils.escapeHTML(actor.name);
+        const shield = actor.heldShield;
+        if (!shield) {
+            await whisperGM(`<p>${name} is Defending but is not holding a shield.</p>`);
+            continue;
+        }
+        if (shield.isBroken || shield.isDestroyed) {
+            const state = shield.isDestroyed ? "destroyed" : "broken";
+            await whisperGM(`<p>${name} is Defending, but their ${foundry.utils.escapeHTML(shield.name)} is ${state}.</p>`);
+            continue;
+        }
+        if (isRaised(actor)) continue;
+
+        // Strict reading: the shield stays raised only until the start of the character's first turn.
+        // A zero-round duration expires at that turn: the system records the bearer's own initiative as the start.
+        const data = foundry.utils.mergeObject(source.toObject(), {
+            _id: null,
+            // Keeps the link to the compendium, so the system's own Raise a Shield toggle recognises it
+            "_stats.compendiumSource": RAISE_A_SHIELD,
+            "system.duration": { value: 0, unit: "rounds", expiry: "turn-start", sustained: false },
+        });
+        await actor.createEmbeddedDocuments("Item", [data]);
+        await ChatMessage.create({
+            speaker: ChatMessage.getSpeaker({ actor }),
+            content: `<p>${name} was Defending and has their ${foundry.utils.escapeHTML(shield.name)} raised.</p>`,
+        });
+    }
+}
+
+// Starting an encounter does not advance world time, so the effect's recorded start is round 1
+Hooks.on("combatStart", (combat) => {
+    if (!game.users.activeGM?.isSelf) return;
+    defend(combat).catch((error) => console.error(`${MODULE_ID} | Defend failed`, error));
 });
 
 // Catch up on anything changed while the module was disabled

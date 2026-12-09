@@ -29,6 +29,16 @@
       "flags": {}
     }
   ],
+  "packFolders": [
+    {
+      "name": "PF2e Exploration Helper",
+      "sorting": "m",
+      "color": "#2f3339",
+      "packs": [
+        "exploration-helper-action-macros"
+      ]
+    }
+  ],
   "relationships": {
     "systems": [
       {
