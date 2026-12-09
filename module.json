@@ -1,7 +1,7 @@
 {
   "id": "pf2e-exploration-helper",
   "title": "PF2e Exploration Helper",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "compatibility": {
     "minimum": "14",
     "verified": "14"
