@@ -8,10 +8,16 @@ Mark an exploration activity as active on a character sheet (Actions, then the E
 
 - Adds a token icon for each active activity, and removes it when the activity is deactivated;
 - Makes initiative roll Stealth while **Avoid Notice** is active, then puts the previous choice back
-  (unless someone has changed it in the meantime).
+  (unless someone has changed it in the meantime);
+- Raises a held shield when combat starts for a character who is **Defending**, until the start of their first turn. If they have no
+  usable shield in hand, the GM is whispered instead;
+- Gives the party the **Scout** initiative bonus (+2 with Incredible Scout) if a party member is Scouting at the moment they are added
+  to the encounter. Anyone who has already rolled initiative is reported to the GM.
 
-Nothing else is automated: Scout's initiative bonus, for example, still has to be applied by hand.
-Disabling the module leaves existing icon effects on characters, so deactivate activities first if you want them gone.
+Disabling the module leaves existing icon effects on characters.
+
+Each automation can be switched off under **Configure Settings** (GM only, applies to the whole world): the token icons, the Avoid Notice
+initiative change, the Defend shield raise and the Scout bonus. To clear the icons before disabling the module, turn off the token icon setting.
 
 ## Macros
 

@@ -3,6 +3,7 @@
  * - one effect (token icon) per active activity
  * - initiative rolls Stealth while Avoiding Notice
  * - a held shield is raised when an encounter begins while Defending
+ * - the party gets the Scout initiative bonus if someone is Scouting as they join an encounter
  */
 const MODULE_ID = "pf2e-exploration-helper";
 const DEFAULT_ICON = "icons/magic/symbols/question-stone-yellow.webp";
@@ -21,6 +22,28 @@ const ICONS = {
     search: "icons/magic/perception/eye-ringed-green.webp",
     track: "icons/creatures/abilities/paw-print-yellow.webp",
 };
+
+// Each automation can be switched off, in case another module already does the same job
+const SETTINGS = {
+    tokenIcons: {
+        name: "Show exploration activities on tokens",
+        hint: "Adds an effect with a token icon for each active activity. Turning this off removes those effects.",
+    },
+    avoidNoticeInitiative: {
+        name: "Avoid Notice: roll Stealth for initiative",
+        hint: "Turning this off puts back each character's previous initiative choice.",
+    },
+    defendRaiseShield: {
+        name: "Defend: raise shield when combat starts",
+        hint: "The shield stays raised until the start of the character's first turn.",
+    },
+    scoutInitiative: {
+        name: "Scout: give the party the initiative bonus",
+        hint: "Applies if a character is Scouting at the moment they are added to the encounter.",
+    },
+};
+
+const enabled = (key) => game.settings.get(MODULE_ID, key);
 
 const slugOf = (item) => item.slug ?? item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -83,12 +106,34 @@ function sync(actor) {
     const next = (queues.get(actor.uuid) ?? Promise.resolve())
         .then(async () => {
             const activities = activeActivities(actor);
-            await syncEffects(actor, activities);
-            await syncInitiative(actor, activities);
+            // A disabled automation syncs as if nothing were active, which undoes what it did earlier
+            await syncEffects(actor, enabled("tokenIcons") ? activities : []);
+            await syncInitiative(actor, enabled("avoidNoticeInitiative") ? activities : []);
         })
         .catch((error) => console.error(`${MODULE_ID} | Failed to sync ${actor.name}`, error));
     queues.set(actor.uuid, next);
 }
+
+function syncAll() {
+    if (!game.users.activeGM?.isSelf) return;
+    for (const actor of game.actors) sync(actor);
+}
+
+Hooks.once("init", () => {
+    for (const [key, { name, hint }] of Object.entries(SETTINGS)) {
+        // Only these two leave lasting changes on characters; the others act as an encounter is set up
+        const onChange = ["tokenIcons", "avoidNoticeInitiative"].includes(key) ? syncAll : undefined;
+        game.settings.register(MODULE_ID, key, {
+            name,
+            hint,
+            scope: "world",
+            config: true,
+            type: Boolean,
+            default: true,
+            onChange,
+        });
+    }
+});
 
 // Hooks fire on every client; only the one that made the change acts on it
 Hooks.on("updateActor", (actor, changes, _options, userId) => {
@@ -156,12 +201,109 @@ async function defend(combat) {
 
 // Starting an encounter does not advance world time, so the effect's recorded start is round 1
 Hooks.on("combatStart", (combat) => {
-    if (!game.users.activeGM?.isSelf) return;
+    if (!game.users.activeGM?.isSelf || !enabled("defendRaiseShield")) return;
     defend(combat).catch((error) => console.error(`${MODULE_ID} | Defend failed`, error));
 });
 
-// Catch up on anything changed while the module was disabled
-Hooks.once("ready", () => {
-    if (!game.users.activeGM?.isSelf) return;
-    for (const actor of game.actors) sync(actor);
+/* Scout: if a party member is Scouting when added to an encounter, the party in it gets the initiative bonus.
+   The activity is recorded at that moment, so switching Scout on afterwards has no effect. */
+
+const SCOUT_EFFECTS = {
+    1: "Compendium.pf2e.other-effects.Item.EMqGwUi3VMhCjTlF",
+    2: "Compendium.pf2e.feat-effects.Item.la8rWwUtReElgTS6", // Incredible Scout
+};
+
+const isPartyMember = (actor) => !!game.actors.party?.members.some((m) => m.uuid === actor?.uuid);
+
+/** The Scout bonus this character provides right now: 0, 1 or 2 */
+function scoutValue(actor) {
+    if (!activeActivities(actor).some((item) => slugOf(item) === "scout")) return 0;
+    return actor.itemTypes.feat.some((feat) => slugOf(feat) === "incredible-scout") ? 2 : 1;
+}
+
+async function applyScout(combat) {
+    const party = combat.combatants.filter((c) => isPartyMember(c.actor));
+    const best = Math.max(0, ...party.map((c) => c.getFlag(MODULE_ID, "scouting") ?? 0));
+    if (!best) return;
+
+    const late = [];
+    for (const combatant of party) {
+        const { actor } = combatant;
+        const applied = combatant.getFlag(MODULE_ID, "scoutApplied") ?? 0;
+
+        if (combatant.initiative !== null) {
+            if (!applied && !combatant.getFlag(MODULE_ID, "scoutWarned")) {
+                late.push(foundry.utils.escapeHTML(actor.name));
+                await combatant.setFlag(MODULE_ID, "scoutWarned", true);
+            }
+            continue;
+        }
+
+        // Effects added by hand count too
+        const existing = actor.itemTypes.effect.filter((e) => Object.values(SCOUT_EFFECTS).includes(e.sourceId));
+        if (existing.some((e) => e.sourceId === SCOUT_EFFECTS[2] || best === 1)) {
+            if (applied < best) await combatant.setFlag(MODULE_ID, "scoutApplied", best);
+            continue;
+        }
+
+        const source = await fromUuid(SCOUT_EFFECTS[best]);
+        if (!source) {
+            ui.notifications.error(`${MODULE_ID} | Scout effect not found; bonus not applied.`);
+            return;
+        }
+        // Replace a +1 we added before the Incredible Scout joined
+        const outdated = existing.filter((e) => e.flags[MODULE_ID]?.scout).map((e) => e.id);
+        if (outdated.length) await actor.deleteEmbeddedDocuments("Item", outdated);
+
+        const data = foundry.utils.mergeObject(source.toObject(), {
+            _id: null,
+            "_stats.compendiumSource": SCOUT_EFFECTS[best],
+            [`flags.${MODULE_ID}.scout`]: combat.id,
+        });
+        await actor.createEmbeddedDocuments("Item", [data]);
+        await combatant.setFlag(MODULE_ID, "scoutApplied", best);
+    }
+
+    if (late.length) {
+        await whisperGM(`<p>Scout bonus not applied, initiative already rolled: ${late.join(", ")}.</p>`);
+    }
+}
+
+/** Remove Scout effects we added for this encounter and which no initiative roll has used up */
+async function removeScout(actor, combatId) {
+    const ids = (actor?.itemTypes.effect ?? []).filter((e) => e.flags[MODULE_ID]?.scout === combatId).map((e) => e.id);
+    if (ids.length) await actor.deleteEmbeddedDocuments("Item", ids);
+}
+
+// One encounter change at a time, as several combatants are often added at once
+let scoutQueue = Promise.resolve();
+
+function queueScout(task) {
+    scoutQueue = scoutQueue.then(task).catch((error) => console.error(`${MODULE_ID} | Scout failed`, error));
+}
+
+Hooks.on("createCombatant", (combatant) => {
+    if (!game.users.activeGM?.isSelf || !enabled("scoutInitiative")) return;
+    const { actor, parent: combat } = combatant;
+    if (!isPartyMember(actor)) return;
+    const value = scoutValue(actor); // read now, not when the queue gets to it
+    queueScout(async () => {
+        if (value) await combatant.setFlag(MODULE_ID, "scouting", value);
+        await applyScout(combat);
+    });
 });
+
+// Cleanup runs even if the setting has since been turned off
+Hooks.on("deleteCombatant", (combatant) => {
+    if (game.users.activeGM?.isSelf) queueScout(() => removeScout(combatant.actor, combatant.parent.id));
+});
+
+Hooks.on("deleteCombat", (combat) => {
+    if (!game.users.activeGM?.isSelf) return;
+    queueScout(async () => {
+        for (const combatant of combat.combatants) await removeScout(combatant.actor, combat.id);
+    });
+});
+
+// Catch up on anything changed while the module was disabled
+Hooks.once("ready", syncAll);
